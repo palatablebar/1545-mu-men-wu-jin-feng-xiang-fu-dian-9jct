@@ -9,6 +9,7 @@ from .hardware_medoids import service as model_service
 from .kit_evaluation import service as calibration_service
 from .retail_mix import service as monitor_service
 from .bench_recount import service as dispatch_service
+from .bench_recount import sampling as sampling_service
 from .seal_certificate import service as audit_service
 from .scan_cutoffs import contracts as window_contract
 
@@ -65,6 +66,8 @@ def rows_for(plan, scored, vectors):
         order.append({'key': job.key, 'zone': job.cohort, 'estimate': job.estimate, 'interval': interval,
                       'state': job.state, 'cost': job.cost, 'reason': job.reason, 'evidence': job.summary,
                       'drivers': driver, 'missing': len(point.missing), 'hits': list(job.rule_hits),
+                      'track': job.track, 'inclusion': job.inclusion, 'weight': job.weight,
+                      'receipt': job.receipt, 'outcome': job.outcome,
                       'measurements': dict(zip(('scan_count', 'expected', 'mass_g', 'variant', 'partial', 'scan_repeat'), point.input_values, strict=True)),
                       'unmeasured': list(point.missing), 'operations': feature_service.business_factors(vectors[job.key])})
     return order
@@ -79,6 +82,25 @@ def comparison_rows(predictions):
 def replay_metrics(report):
     result = [{'label': '回放实绩样本', 'value': report.count}, {'label': '回放绝对误差', 'value': report.mae}]
     return result
+
+
+def receipt_index(documents):
+    """Map key -> {revision: (revision, outcome, observed, result_day)}.
+
+    Built from the raw import (before window/version selection) so a receipt
+    filed on any revision is visible, and the sampler can tell a same-version
+    receipt from one signed on a dropped revision.  Rows that fail intake
+    validation never enter the index, so a malformed receipt cannot be counted.
+    """
+    index = {}
+    for raw in documents:
+        try:
+            sample = intake_service.read_assay(raw)
+        except intake_service.MeasureIssue:
+            continue
+        index.setdefault(sample.key, {})[sample.revision] = (
+            sample.revision, sample.outcome, sample.observed, sample.result_day)
+    return index
 
 
 def execute(documents, capacity=12, mode='balanced', *, as_of=96):
@@ -103,7 +125,10 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     baseline = monitor_service.fit_baseline(features.train, state.fingerprint)
     drift = monitor_service.scan_current(baseline, features.live, state.fingerprint)
     coverage = monitor_service.coverage_by_group(features.calibration, features.live)
-    allocation = dispatch_service.plan_jobs(checked_live, drift.domain, capacity, mode)
+    revisions = {entry.key: entry.revision for entry in windows.live}
+    allocation = dispatch_service.plan_jobs(checked_live, drift.domain, capacity, mode,
+                                            revisions=revisions, receipts=receipt_index(documents),
+                                            seed=state.fingerprint)
     closed = audit_service.close_batch(documents, intake, windows, allocation, state.fingerprint, kernel.name, mode)
     states = dict(closed.totals.states)
     overview = [
@@ -135,6 +160,13 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '封箱差分簿'
+    sampling = allocation.sampling
+    sampling_view = sampling_service.sample_view(sampling)
+    risk_units = sum(job.cost for job in allocation.jobs if job.state == '已分派' and job.track == 'risk')
+    sampling_rows = sampling_service.reconciliation(sampling, allocation.capacity, risk_units, allocation.balance)
+    details[6]['records'].extend(sampling_rows)
+    details[6]['summary'] = (f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位'
+                             f' · 低风险抽查 {sampling.station_cost} 箱 · 漏检估计 {sampling.report.status}')
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
@@ -148,10 +180,13 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         row['joint_experiments'] = feature_service.render_joint_experiments(current,state,estimate)
     details[7]['records'].extend(audit_service.site_checklist(row_list))
     details[7]['records'].extend(audit_service.intervention_summary(row_list))
+    details[7]['records'].append({'核对项': '漏检估计状态', '数量': sampling_view['estimate']['状态']})
+    details[7]['records'].extend({'抽样核对': row['作业区'], '观察箱数': row['观察箱数'],
+                                  '入样概率': row['入样概率']} for row in sampling_view['design'])
     overview_report = {'capacity' : capacity, 'mode': mode, 'as_of': as_of, 'sample_hash': closed.batch_hash,
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
-              'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()),
+              'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()), 'sampling': sampling_view,
               'measures': {'scan_count': ('扫码累计', '次'),
  'expected': ('应装配件', '件'),
  'mass_g': ('箱内五金重量', 'g'),

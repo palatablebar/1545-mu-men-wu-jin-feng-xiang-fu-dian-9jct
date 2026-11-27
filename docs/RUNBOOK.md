@@ -15,4 +15,4 @@
 docker compose exec -T app python -m hingepack.entry evaluate --input sample_data/packing_plans_sample.json --capacity 9
 ```
 
-在网页筛选单号、作业区或原因，点击结果中的单号查看完整字段与处置证据。下载 JSON 可检视结果、对照原始资料摘要和模型特征版本。
+在网页筛选单号、作业区或原因，点击结果中的单号查看完整字段与处置证据。下载 JSON 可检视结果、对照原始资料摘要和模型特征版本。导出的 `sampling` 段给出各区入样设计（观察箱数、名额、入样概率）、抽中箱与权重、以及漏检估计及其发布状态；`sections[6].records` 的“核对项”把抽查工位、高风险工位与结余对到同一份额度，可逐项复算对账。补回执时只需在 `records` 中为已抽箱补 `result_day`/`outcome`（保持同版）后重跑，抽中箱与工位占用不变；全部同版回执到齐后状态转为 `PUBLISHED`。

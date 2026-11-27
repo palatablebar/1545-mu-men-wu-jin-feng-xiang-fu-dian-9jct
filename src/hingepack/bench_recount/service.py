@@ -4,6 +4,7 @@ from math import exp, isfinite
 
 from .contracts import RuleNotice, Job, Plan, Policy, RISK_CUTOFF
 from .constraints import WorkOrder, apply_bench_recount
+from .sampling import allocate_quota, plan_samples, reconciliation, sampled_job
 
 
 def measures(raw):
@@ -70,13 +71,16 @@ def recommend(assessment, attention, policy):
                state, reason, summary, round(level, 5), tuple(item.rule_id for item in domain_codes))
 
 
-def allocate(assessments, attention, policy):
+def allocate(assessments, attention, policy, *, revisions=None, receipts=None, frozen=(), seed=''):
     work = [WorkOrder(recommend(assessment, attention, policy), assessment) for assessment in assessments]
     if len({item.job.key for item in work}) != len(work):
         raise ValueError('待处理单据编号重复')
     candidates = sorted((order for order in work if order.job.state == '候选'),
                         key=lambda order: (not bool(order.job.rule_hits), -dispatch_pressure(order.assessment.raw.input_values, order.job.estimate),
                                            -order.job.priority, order.job.cost, order.job.key))
+    low_jobs = sorted((item.job for item in work if item.job.state == '观察'),
+                      key=lambda job: (job.cohort, job.key))
+    populations = Counter(job.cohort for job in low_jobs)
     remaining = policy.capacity
     used = defaultdict(int)
     allocated = {}
@@ -98,18 +102,39 @@ def allocate(assessments, attention, policy):
             return True
         return False
 
+    # High-risk work keeps its stations first.  Low-risk sampling is funded
+    # only from what high-risk leaves behind: one station per area first, then
+    # round-robin extras.  If the leftover cannot reach every area the draw
+    # still proceeds where it can, but the estimate stays withheld
+    # (SAMPLING_GAP) — an area with no chance is never silently skipped.
     apply_bench_recount(candidates, admit, wait)
     if set(allocated) != {item.job.key for item in candidates}:
         raise ArithmeticError('存在未经过工位规则的候选单据')
+    risk_used = sum(job.cost for job in allocated.values() if job.state == '已分派')
+
+    quotas = allocate_quota(populations, policy.capacity - risk_used, base=1)
+    sampling = plan_samples(low_jobs, quotas, revisions=revisions,
+                            receipts=receipts, frozen=frozen, seed=seed)
+    for unit in sampling.units:
+        used[unit.cohort] += 1
+        source = next(job for job in low_jobs if job.key == unit.key)
+        allocated[unit.key] = sampled_job(source, unit)
+    remaining = policy.capacity - risk_used - sampling.station_cost
+    if remaining < 0 or risk_used + sampling.station_cost + remaining != policy.capacity:
+        raise ArithmeticError('派发余额核对失败')
+
     resolved = sorted((allocated.get(item.job.key,item.job) for item in work),
                       key=lambda job: (job.state != '已分派', job.state == '观察', -job.priority, job.key))
     if sum(used.values()) + remaining != policy.capacity:
         raise ArithmeticError('派发余额核对失败')
-    return Plan(tuple(resolved), policy.capacity, remaining, tuple(sorted(used.items())))
+    reconciliation(sampling, policy.capacity, risk_used, remaining)
+    return Plan(tuple(resolved), policy.capacity, remaining, tuple(sorted(used.items())), sampling)
 
 
-def plan_jobs(assessments, attention, capacity, mode='balanced'):
-    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode))
+def plan_jobs(assessments, attention, capacity, mode='balanced', *, revisions=None, receipts=None,
+              frozen=(), seed=''):
+    return allocate(assessments, frozenset(attention), Policy.select(capacity, mode),
+                    revisions=revisions, receipts=receipts, frozen=frozen, seed=seed)
 
 
 def action_evidence(plan):

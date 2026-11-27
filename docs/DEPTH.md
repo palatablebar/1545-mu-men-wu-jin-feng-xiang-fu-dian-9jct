@@ -16,6 +16,7 @@ AI/ML · 传统ML · 中型
 | M6 | 货型差异 | 差异定位和外推审查 | `src/hingepack/retail_mix/service.py` | `tests/test_retail_mix.py` |
 | M7 | 封箱复点 | 硬规则与额度分配 | `src/hingepack/bench_recount/service.py` | `tests/test_bench_recount.py` |
 | M8 | 封签记录 | 单据及额度证据 | `src/hingepack/seal_certificate/service.py` | `tests/test_seal_certificate.py` |
+| M9 | 低风险抽查 | 入样概率与漏检估计 | `src/hingepack/bench_recount/sampling.py` | `tests/test_low_risk_sampling.py` |
 
 ## 深度登记
 
@@ -30,3 +31,6 @@ AI/ML · 传统ML · 中型
 | TRAP-44 | 校准样本不足 | 分派前转人工判读并保留原因 | `src/hingepack/kit_evaluation/service.py` | `tests/test_kit_evaluation.py::test_empty_calibration_requires_review` |
 | TRAP-53 | 单条推断与混批 | 复用冻结参数，各条估计完全一致 | `src/hingepack/hardware_medoids/service.py` | `tests/test_hardware_medoids.py::test_input_batch_invariance` |
 | TRAP-54 | 特征版本与模型不配对 | 拒绝继续推断并要求重拟合 | `src/hingepack/hardware_medoids/service.py` | `tests/test_hardware_medoids.py::test_mismatched_model_input_version_fails` |
+| TRAP-61 | 工位紧张时低风险区入样概率为零 | 余额够则每区先保一名额；不够则抽到的区照抽、抽不到即先不发布 | `src/hingepack/bench_recount/sampling.py` | `tests/test_low_risk_sampling.py::test_estimate_withholds_when_an_area_cannot_be_sampled` |
+| TRAP-62 | 补回执重跑换抽中箱或重复占工位 | 按冻结版本确定性抽箱，只认同版成熟回执，每箱一个工位 | `src/hingepack/bench_recount/sampling.py` | `tests/test_low_risk_sampling.py::test_rerun_with_receipts_keeps_draw_and_decisions` |
+| TRAP-63 | 单抽层无法估计层内方差 | 不臆造零区间，下限/上限留空 | `src/hingepack/bench_recount/sampling.py` | `tests/test_low_risk_sampling.py::test_horvitz_thompson_missed_count_uses_weights` |

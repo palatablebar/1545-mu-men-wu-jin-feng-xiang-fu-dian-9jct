@@ -5,7 +5,7 @@ const code = document.body.dataset.endpoint;
 const endpoint = `/api/${code}`;
 const nav = [...document.querySelectorAll('[data-stage]')];
 let currentBatch = null;
-const order = {key:'单号',zone:'作业区',estimate:'估计',interval:'估计区间',state:'处置',cost:'用量',reason:'原因码',evidence:'处理依据',drivers:'主要影响项',missing:'缺测量',hits:'命中规则'};
+const order = {key:'单号',zone:'作业区',estimate:'估计',interval:'估计区间',state:'处置',cost:'用量',reason:'原因码',evidence:'处理依据',drivers:'主要影响项',missing:'缺测量',hits:'命中规则',track:'轨道',inclusion:'入样概率',weight:'权重',receipt:'回执'};
 const visibleOrder = ['key','zone','estimate','state','cost'];
 let ledger;
 let focus = 6;
@@ -98,6 +98,24 @@ function renderMeasurements(card, row) {
     }
 }
 
+function renderSampling(sampling) {
+    const block = node('details',undefined,'rejected');
+    const estimate = sampling.estimate;
+    const verdict = estimate['发布'] ? '已发布' : `暂不发布（${estimate['状态']}）`;
+    block.append(node('summary',`低风险漏检估计 · ${verdict}`));
+    const summary = node('dl',undefined,'record-fields');
+    const facts = [['漏检率估计',estimate['漏检率估计']],['漏检数估计',estimate['漏检数估计']],
+                   ['下限',estimate['下限']],['上限',estimate['上限']],
+                   ['低风险箱',estimate['低风险箱']],['抽查箱',estimate['抽查箱']],
+                   ['入样作业区',`${estimate['入样作业区']}/${estimate['作业区']}`]];
+    for (const [name,value] of facts) summary.append(node('dt',name),node('dd',value));
+    block.append(summary);
+    if (estimate['原因'].length) block.append(node('p',estimate['原因'].join('；'),'empty'));
+    showTables(block,sampling.design);
+    if (sampling.units.length) showTables(block,sampling.units);
+    return block;
+}
+
 function showDetail() {
     const card = byId('detail-content');
     card.replaceChildren();
@@ -115,11 +133,21 @@ function showDetail() {
             showTables(card,fieldNotes);
         }
         renderMeasurements(card,currentItem);
+        if (currentItem.track === 'sample') {
+            const sampling = node('dl',undefined,'record-fields');
+            sampling.append(node('dt','抽查入样概率'),node('dd',currentItem.inclusion));
+            sampling.append(node('dt','漏检权重'),node('dd',currentItem.weight));
+            sampling.append(node('dt','同版回执'),node('dd',currentItem.receipt || '—'));
+            card.append(node('h3','低风险抽查','inner-heading'),sampling);
+        }
         return;
     }
     const panel = ledger.sections[focus];
     byId('detail-title').textContent = panel.title;
     byId('detail-note').textContent = panel.summary;
+    if (panel.key === 'bench_recount' && ledger.sampling) {
+        card.append(renderSampling(ledger.sampling));
+    }
     if (panel.operating_rows?.length) {
         const plan = node('details',undefined,'rejected');
         plan.append(node('summary',`${panel.operating_title} · ${panel.operating_rows.length} 条`));
